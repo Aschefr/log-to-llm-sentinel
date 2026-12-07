@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **Network-wait failures before apt are no longer a "network instability"**: when `apt-helper`, `nm-online` or `systemd-networkd-wait-online` fails to wait for the network, the analysis is now told that systemd tolerates this failure and the scheduled job starts anyway. With no other sign of an outage it is rated info. Typical case: NetworkManager is running but manages no interface. Replayed on a real alert, the verdict went from warning 10 times out of 10 to info 10 times out of 10, and the analysis stopped suggesting to restart NetworkManager. The hint is given only for these programs: as a general rule in the system prompt it made real connection outages less often critical.
+- **"Resolved after 1 h" in the alert history no longer misleads the analysis**: occurrences closed by the rule's calm delay are now described as closed with no new error during the tool's delay, and those closed by hand as closed by hand. Only a return-to-normal line still reads "resolved". The analysis used to present the rule's delay as the problem's own behaviour ("usually resolves after an hour").
+
 ## [1.17.1] - 2026-11-27
 
 ### Fixed

@@ -79,6 +79,17 @@ def build_history(db, rule_id: int, signatures: set, ref_time: datetime,
     return {"days": days, "total": len(rows), "similar": similar}
 
 
+def _closure_label(a: Analysis) -> str:
+    """Comment l'occurrence a été close : une ligne de retour à la normale reconnue par un motif, la main de l'utilisateur
+    (resolution_service.mark_resolved_manually) ou le délai de calme de la règle."""
+    try:
+        if json.loads(a.resolution_patterns_json or "[]"):
+            return "resolved_after"
+    except (TypeError, ValueError):
+        pass
+    return "closed_by_hand" if (a.resolution_line or "").startswith("Resolution manuelle") else "closed_after"
+
+
 def render_history(history: dict, lang: str, max_recent: int = 5) -> str:
     lines = [f"## {label(lang, 'history', days=history['days'])}"]
     similar = history["similar"]
@@ -97,7 +108,9 @@ def render_history(history: dict, lang: str, max_recent: int = 5) -> str:
         if a.resolution_status == ONE_OFF:
             status = label(lang, "resolution_one_off")
         elif a.resolved_at:
-            status = label(lang, "resolved_after", duration=_format_duration((a.resolved_at - a.analyzed_at).total_seconds()))
+            # « résolu après 1 h » pour une clôture par le délai de calme : l'IA en tirait « se résout en 1 h » (2026-12-07)
+            status = label(lang, _closure_label(a),
+                           duration=_format_duration((a.resolved_at - a.analyzed_at).total_seconds()))
         else:
             status = a.resolution_status or label(lang, "resolution_pending")
         lines.append(f"- {a.analyzed_at.strftime('%Y-%m-%d %H:%M')} UTC — {a.severity} — {status} — « {short_summary(a)} »")
@@ -179,6 +192,10 @@ _SYSLOG_HEAD = re.compile(
     r"^(?:\[×\d+\]\s+)?(?:\d{4}-\d{2}-\d{2}T\S+|[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}|\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\s+<\d+>(?:[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+)?)"
     r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s+([A-Za-z0-9_.\-/]+)(?:\[\d+\])?:\s")
 _DOCKER_DAEMONS = {"dockerd", "containerd"}
+# Attente du réseau avant apt-daily & co : échec toléré par systemd (ExecStartPre=-…). Vu en prod le 2026-12-07 : nm-online
+# échouait sur une machine où NetworkManager ne gère rien, et l'IA y voyait une « instabilité réseau » en warning.
+# Indice donné seulement pour ces programmes : placé dans le prompt système, il adoucissait aussi de vraies pannes.
+_NETWORK_WAIT = {"apt-helper", "nm-online", "systemd-networkd-wait-online", "networkmanager-wait-online"}
 # Une ligne d'application datée en ISO (« 2026-11-13T16:20:40Z ERROR main: … ») n'a pas de machine
 _LEVELS = {"trace", "debug", "info", "notice", "warn", "warning", "error", "err", "fatal", "critical", "crit"}
 
@@ -201,6 +218,9 @@ def syslog_origin(text: str, lang: str = "fr") -> str:
     daemons = [p for p in programs if p in _DOCKER_DAEMONS]
     if daemons:
         note += " " + label(lang, "syslog_origin_docker", programs=", ".join(daemons))
+    waits = [p for p in programs if p.lower() in _NETWORK_WAIT]
+    if waits and re.search(r"nm-online|wait-online", text, re.IGNORECASE):
+        note += " " + label(lang, "syslog_origin_network_wait", programs=", ".join(waits))
     return note
 
 
